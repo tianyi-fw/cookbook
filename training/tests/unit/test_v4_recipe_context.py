@@ -54,7 +54,12 @@ def test_recipe_threads_context_to_real_loader(
 
     monkeypatch.setenv("FIREWORKS_API_KEY", "test-key")
     monkeypatch.setattr(module, loader_name, load_and_stop)
-    monkeypatch.setattr(module, "setup_wandb", lambda *a, **k: None)
+    setup_name = (
+        "setup_logging"
+        if module.__name__.rsplit(".", 1)[-1] in {"async_rl_loop", "async_rl_loop_serverless"}
+        else "setup_wandb"
+    )
+    monkeypatch.setattr(module, setup_name, lambda *a, **k: None)
     for name in ("validate_config", "validate_settings", "log_run_resources"):
         if hasattr(module, name):
             monkeypatch.setattr(module, name, lambda *a, **k: None)

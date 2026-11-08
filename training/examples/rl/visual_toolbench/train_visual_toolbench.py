@@ -35,7 +35,7 @@ from training.examples.rl.visual_toolbench.task import (
 from training.recipes import async_rl_loop
 from training.recipes.async_rl_loop import Config
 from training.utils.rl.losses import has_reward_variance
-from training.utils import DeployConfig, TrainerConfig, WandBConfig
+from training.utils import DeployConfig, LoggingConfig, TrainerConfig
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -94,9 +94,9 @@ def config_from_args(args: argparse.Namespace) -> Config:
             sample_timeout=args.sample_timeout,
         ),
         dcp_save_interval=args.dcp_save_interval,
-        wandb=WandBConfig(
-            entity=args.wandb_entity,
+        logging=LoggingConfig(
             project=args.wandb_project,
+            wandb_entity=args.wandb_entity,
             run_name=args.wandb_run_name,
         ),
         cleanup_on_exit=args.cleanup_on_exit,

@@ -51,10 +51,11 @@ from training.utils import (
     CLEANUP_DEPLOYMENT_ON_CLOSE_SCALE_TO_ZERO,
     DEFAULT_ADAM,
     DeployConfig,
+    LoggingConfig,
     ReconnectableClient,
     TrainerConfig,
-    WandBConfig,
     build_service_client,
+    finish_logging,
     flush_phase_trace,
     load_deployment_tokenizer,
     load_jsonl_dataset,
@@ -62,9 +63,8 @@ from training.utils import (
     make_weight_sync,
     read_api_extra_headers_env,
     resolve_router_replay_enabled,
-    setup_wandb,
+    setup_logging,
     validate_config,
-    wandb_finish,
 )
 from training.utils.checkpoints import TrainingCheckpoints, validate_warm_start_config
 from training.utils.data import compute_advantages
@@ -170,7 +170,7 @@ class Config:
     deployment: DeployConfig = field(default_factory=DeployConfig)
     dcp_save_interval: int = 0
     weight_sync_timeout: int = 600
-    wandb: WandBConfig = field(default_factory=lambda: WandBConfig(project="rl-async"))
+    logging: LoggingConfig = field(default_factory=lambda: LoggingConfig(project="rl-async"))
     cleanup_on_exit: bool = True
     """Clean up SDK-created trainer/deployment resources on close."""
 
@@ -297,28 +297,25 @@ async def main(
             f"default is 4); got {cfg.completions_per_prompt}."
         )
     lr_scheduler = normalize_lr_scheduler_spec(cfg.lr_scheduler)
-    setup_wandb(
-        cfg.wandb,
-        {
-            "completions_per_prompt": cfg.completions_per_prompt,
-            "prompt_groups_per_step": cfg.prompt_groups_per_step,
-            "max_head_offpolicy_versions": cfg.max_head_offpolicy_versions,
-            "max_concurrency_rollout_sample": cfg.max_concurrency_rollout_sample,
-            "max_completion_tokens": cfg.max_completion_tokens,
-            "temperature": cfg.temperature,
-            "tokenizer_id": cfg.deployment.tokenizer_model,
-            "shuffle": cfg.shuffle,
-            "seed": cfg.seed,
-            "algorithm": "grpo",
-            "trainer_loss": f"server_{objective.LOSS_FN}",
-            "eps_clip": policy_loss.eps_clip,
-            "eps_clip_high": policy_loss.upper_eps,
-            "grad_clip_norm": cfg.grad_clip_norm,
-            "lr": cfg.learning_rate,
-            "lr_schedule": lr_scheduler.type,
-        },
-        metric_steps=ASYNC_RL_WANDB_METRIC_STEPS,
-    )
+    run_config = {
+        "completions_per_prompt": cfg.completions_per_prompt,
+        "prompt_groups_per_step": cfg.prompt_groups_per_step,
+        "max_head_offpolicy_versions": cfg.max_head_offpolicy_versions,
+        "max_concurrency_rollout_sample": cfg.max_concurrency_rollout_sample,
+        "max_completion_tokens": cfg.max_completion_tokens,
+        "temperature": cfg.temperature,
+        "tokenizer_id": cfg.deployment.tokenizer_model,
+        "shuffle": cfg.shuffle,
+        "seed": cfg.seed,
+        "algorithm": "grpo",
+        "trainer_loss": f"server_{objective.LOSS_FN}",
+        "eps_clip": policy_loss.eps_clip,
+        "eps_clip_high": policy_loss.upper_eps,
+        "grad_clip_norm": cfg.grad_clip_norm,
+        "lr": cfg.learning_rate,
+        "lr_schedule": lr_scheduler.type,
+    }
+    setup_logging(cfg.logging, run_config, metric_steps=ASYNC_RL_WANDB_METRIC_STEPS)
 
     api_key = os.environ["FIREWORKS_API_KEY"]
     base_url = os.environ.get("FIREWORKS_BASE_URL", "https://api.fireworks.ai")
@@ -708,7 +705,7 @@ async def main(
             global_step,
             global_step - step_offset,
         )
-        wandb_finish(metrics_file=os.environ.get("COOKBOOK_METRICS_FILE"))
+        finish_logging(metrics_file=os.environ.get("COOKBOOK_METRICS_FILE"))
         return {
             "steps": global_step,
             "policy_job_id": service.trainer_job_id,

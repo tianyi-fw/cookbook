@@ -12,7 +12,7 @@ import logging
 
 from dotenv import load_dotenv
 import training.recipes.dpo_loop as dpo_loop
-from training.utils import TrainerConfig, WandBConfig
+from training.utils import LoggingConfig, TrainerConfig
 
 logging.basicConfig(
     level=logging.INFO,
@@ -112,9 +112,9 @@ def main():
             custom_image_tag=args.custom_image_tag or None,
             purpose=args.purpose or None,
         ),
-        wandb=WandBConfig(
+        logging=LoggingConfig(
             project=args.wandb_project,
-            entity=args.wandb_entity,
+            wandb_entity=args.wandb_entity,
             run_name=args.wandb_run_name or f"dpo-{args.base_model.rsplit('/', 1)[-1]}",
         ),
     )

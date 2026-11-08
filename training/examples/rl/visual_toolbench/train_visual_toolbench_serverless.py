@@ -36,7 +36,7 @@ from training.examples.rl.visual_toolbench.task import (
 from training.recipes.experiment import async_rl_loop_serverless
 from training.recipes.experiment.async_rl_loop_serverless import Config
 from training.utils.rl.losses import has_reward_variance
-from training.utils import WandBConfig
+from training.utils import LoggingConfig
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -95,9 +95,9 @@ def config_from_args(args: argparse.Namespace) -> Config:
         snapshot_prefix=args.snapshot_prefix,
         metrics_file=str(Path(args.run_dir) / "metrics.jsonl"),
         dcp_save_interval=args.dcp_save_interval,
-        wandb=WandBConfig(
-            entity=args.wandb_entity,
+        logging=LoggingConfig(
             project=args.wandb_project,
+            wandb_entity=args.wandb_entity,
             run_name=args.wandb_run_name,
         ),
     )

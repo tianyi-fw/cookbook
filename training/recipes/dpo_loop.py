@@ -76,19 +76,20 @@ from training.utils import (
     RunnerIO,
     RunStatus,
     TrainerConfig,
-    WandBConfig,
+    LoggingConfig,
     build_service_client,
+    finish_logging,
     log_metrics_json,
     make_batch_dpo_loss_fn,
     make_render_dataloader,
+    mlflow_log,
     normalize_preference_row,
     populate_render_worker_state,
     read_api_extra_headers_env,
     render_preference_pair,
     resolve_renderer_snapshot,
-    setup_wandb,
+    setup_logging,
     validate_config,
-    wandb_finish,
     wandb_log,
 )
 from training.utils.checkpoints import (
@@ -237,7 +238,7 @@ class Config:
     """Max number of preference pairs for eval carve-out."""
     seed: int = 0
     """Seed for eval carve-out membership, so a resumed run holds out the same rows."""
-    wandb: WandBConfig = field(default_factory=lambda: WandBConfig(project="dpo-tinker"))
+    logging: LoggingConfig = field(default_factory=lambda: LoggingConfig(project="dpo-tinker"))
     prefer_current_run_checkpoint: bool = False
     """Prefer this run's checkpoints over a previous-attempt reference on resume.
     Opt-in for managed continuation; explicit initialization otherwise wins."""
@@ -649,6 +650,7 @@ async def _train_loop(
         recorded = {f"{prefix}/{name}": value for prefix in metric_prefixes for name, value in metrics.items()}
         log_metrics_json(step, **{key.replace("/", "_"): value for key, value in recorded.items()})
         wandb_log(recorded, step)
+        mlflow_log(recorded, step)
         runner.append_metrics(step, recorded)
 
     def _save_scheduled_checkpoint() -> None:
@@ -785,6 +787,7 @@ async def _train_loop(
         )
         step_metrics["train/lr"] = current_lr
         wandb_log(step_metrics, step)
+        mlflow_log(step_metrics, step)
         write_running_step(
             runner,
             step=step,
@@ -1027,16 +1030,14 @@ def main(
 
     lr_scheduler = normalize_lr_scheduler_spec(cfg.lr_scheduler)
     cfg.lr_scheduler = lr_scheduler
-    setup_wandb(
-        cfg.wandb,
-        {
-            "beta": cfg.beta,
-            "lr": cfg.learning_rate,
-            "lr_schedule": lr_scheduler.type,
-            "epochs": cfg.epochs,
-            "batch_size": cfg.batch_size,
-        },
-    )
+    run_config = {
+        "beta": cfg.beta,
+        "lr": cfg.learning_rate,
+        "lr_schedule": lr_scheduler.type,
+        "epochs": cfg.epochs,
+        "batch_size": cfg.batch_size,
+    }
+    setup_logging(cfg.logging, run_config)
 
     # -- SDK-managed Tinker clients ----------------------------------------
 
@@ -1146,6 +1147,7 @@ def main(
         )
         step_offset = resume_info.step if resume_info else 0
         wandb_log({"train/step": step_offset}, step_offset)
+        mlflow_log({"train/step": step_offset}, step_offset)
         adam_kwargs = dict(DEFAULT_ADAM)
         adam_kwargs["weight_decay"] = cfg.weight_decay
         adam_params = sdk.AdamParams(learning_rate=cfg.learning_rate, **adam_kwargs)
@@ -1269,7 +1271,7 @@ def main(
         total_steps = step
         write_completed(runner, step=step, total_steps=total_steps)
         logger.info("Training complete: %d optimizer steps (%d new)", step, step - step_offset)
-        wandb_finish()
+        finish_logging()
         return {"steps": step, "policy_job_id": policy_job_id, "reference_job_id": reference_job_id}
 
 

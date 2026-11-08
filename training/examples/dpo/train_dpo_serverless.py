@@ -36,7 +36,7 @@ import time
 from pathlib import Path
 
 import training.recipes.dpo_loop as dpo_loop
-from training.utils import RunnerConfig, WandBConfig
+from training.utils import LoggingConfig, RunnerConfig
 
 DATASET = Path(__file__).resolve().parent / "preference_train.jsonl"
 
@@ -94,7 +94,7 @@ def build_config(args: argparse.Namespace) -> dpo_loop.Config:
         runner=RunnerConfig(
             reference_checkpoint_file=os.path.join(args.log_path, "reference_checkpoint.json"),
         ),
-        wandb=WandBConfig(entity=args.wandb_entity, project="serverless-dpo"),
+        logging=LoggingConfig(project="serverless-dpo", wandb_entity=args.wandb_entity),
     )
 
 

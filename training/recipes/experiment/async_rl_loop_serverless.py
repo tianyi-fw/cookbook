@@ -39,14 +39,14 @@ from fireworks.training.sdk.training_spec import (
 )
 from training.utils import (
     DEFAULT_ADAM,
-    WandBConfig,
+    LoggingConfig,
     load_jsonl_dataset,
     load_tokenizer,
     log_metrics,
+    finish_logging,
     read_api_extra_headers_env,
     resolve_router_replay_enabled,
-    setup_wandb,
-    wandb_finish,
+    setup_logging,
 )
 from training.utils.dataloader import CursorDataLoader
 from training.utils.logging import ASYNC_RL_WANDB_METRIC_STEPS
@@ -142,7 +142,9 @@ class Config:
     resolved_rows_offset: int = 0
     dcp_save_interval: int = 0
     save_final_checkpoint: bool = True
-    wandb: WandBConfig = field(default_factory=lambda: WandBConfig(project="serverless-rl-async"))
+    logging: LoggingConfig = field(
+        default_factory=lambda: LoggingConfig(project="serverless-rl-async")
+    )
 
 
 class ServerlessSampler:
@@ -416,8 +418,8 @@ def run_sampling_preflight(
     _validate_config(cfg)
     api_key = os.environ["FIREWORKS_API_KEY"]
     base_url = os.environ.get("FIREWORKS_BASE_URL", "https://api.fireworks.ai")
-    setup_wandb(
-        cfg.wandb,
+    setup_logging(
+        cfg.logging,
         _wandb_config(cfg, mode="serverless-sampling-preflight"),
         metric_steps=ASYNC_RL_WANDB_METRIC_STEPS,
     )
@@ -476,7 +478,7 @@ def run_sampling_preflight(
             if service is not None:
                 service.close()
         finally:
-            wandb_finish(metrics_file=cfg.metrics_file)
+            finish_logging(metrics_file=cfg.metrics_file)
 
 
 @with_signals
@@ -516,8 +518,8 @@ async def main(
     notify = _progress_notifier(progress_fn)
     api_key = os.environ["FIREWORKS_API_KEY"]
     base_url = os.environ.get("FIREWORKS_BASE_URL", "https://api.fireworks.ai")
-    setup_wandb(
-        cfg.wandb,
+    setup_logging(
+        cfg.logging,
         _wandb_config(cfg, mode="serverless-training"),
         metric_steps=ASYNC_RL_WANDB_METRIC_STEPS,
     )
@@ -900,4 +902,4 @@ async def main(
         try:
             await stack.aclose()
         finally:
-            wandb_finish(metrics_file=cfg.metrics_file)
+            finish_logging(metrics_file=cfg.metrics_file)

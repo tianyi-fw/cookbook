@@ -1,4 +1,4 @@
-"""WandB and metrics logging utilities."""
+"""WandB, MLflow, and metrics logging utilities."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from collections.abc import Callable
 from numbers import Integral, Real
 from typing import Any
 
-from training.utils.config import WandBConfig
+from training.utils.config import LoggingConfig, MLflowConfig, WandBConfig
 from training.utils import fileio
 from training.utils.phase_tracing import flush_phase_trace
 from training.utils.runner import WandbConfigError
@@ -98,21 +98,42 @@ def _is_wandb_auth_error(exc: BaseException) -> bool:
     )
 
 
+def _is_wandb_comm_error(exc: BaseException) -> bool:
+    """True for W&B transport errors (network failures, and -- as wandb wraps
+    a rejected API key -- an empty-message CommError)."""
+    try:
+        import wandb
+
+        comm_type = getattr(wandb.errors, "CommError", None)
+        return isinstance(comm_type, type) and isinstance(exc, comm_type)
+    except Exception:
+        return False
+
+
 def setup_wandb(
     wb: WandBConfig,
     config: dict[str, Any],
     *,
     metric_steps: _MetricSteps | None = None,
 ) -> bool:
-    """Initialize WandB if entity is provided. Returns True if active.
+    """Initialize WandB if enabled. Returns True if active.
 
-    If ``WANDB_API_KEY`` is not set, falls back to offline mode so runs
-    are logged locally without requiring authentication. Auth/permission/config
-    failures from ``wandb.init`` are re-raised as :class:`WandbConfigError` so
-    the orchestration layer surfaces them as a user-actionable error
-    (FIR2-1774).
+    W&B is enabled when ``wb.entity`` is set or ``wb.mode`` is ``"offline"``.
+    ``entity`` is required for online mode and optional for offline mode.
+    Offline mode simply sets ``WANDB_MODE=offline`` before ``wandb.init``:
+    the run logs locally without an API key; sync it later with
+    ``wandb sync``. In online mode, if ``WANDB_API_KEY`` is not set, falls
+    back to the same offline env var so runs are logged locally without
+    requiring authentication. If online ``wandb.init`` fails with an
+    auth/config or transport error (including the empty-message
+    ``CommError`` wandb raises for a rejected key), falls back to offline
+    mode once with a loud warning so training keeps its metrics. If the
+    offline retry also fails, the error is re-raised as
+    :class:`WandbConfigError` so the orchestration layer surfaces it as a
+    user-actionable error (FIR2-1774).
     """
-    if not wb.entity:
+    offline = wb.mode == "offline"
+    if not wb.entity and not offline:
         return False
     try:
         import os
@@ -121,28 +142,184 @@ def setup_wandb(
         logger.warning("wandb not installed; metrics will only be logged to console")
         return False
 
-    if not os.environ.get("WANDB_API_KEY"):
+    if offline:
+        os.environ["WANDB_MODE"] = "offline"
+    elif not os.environ.get("WANDB_API_KEY"):
         logger.warning(
             "WANDB_API_KEY not set; running wandb in offline mode. "
             "Set the key to sync runs to the dashboard."
         )
         os.environ["WANDB_MODE"] = "offline"
 
-    try:
-        wandb.init(
+    def _init(*, mode: str | None = None) -> None:
+        kwargs: dict[str, Any] = dict(
             entity=wb.entity, project=wb.project, name=wb.run_name, config=config
         )
+        if mode is not None:
+            kwargs["mode"] = mode
+        wandb.init(**kwargs)
+
+    try:
+        _init()
     except Exception as exc:
-        if _is_wandb_auth_error(exc):
+        if offline or not (_is_wandb_auth_error(exc) or _is_wandb_comm_error(exc)):
+            raise
+        logger.warning(
+            "W&B online init failed (%s); falling back to offline mode. "
+            "The run logs locally; sync later with `wandb sync`. "
+            "Fix the W&B API key, entity, and project for dashboard logging.",
+            exc,
+        )
+        # Set the env var for any later wandb use in this process, and pass
+        # mode= explicitly: wandb's global settings may already be cached from
+        # the failed init, in which case the env var alone is ignored.
+        os.environ["WANDB_MODE"] = "offline"
+        try:
+            _init(mode="offline")
+        except Exception as retry_exc:
             raise WandbConfigError(
-                f"Weights & Biases authentication/configuration failed: {exc}. "
-                "Check your W&B API key, entity, and project."
-            ) from exc
-        raise
+                f"Weights & Biases initialization failed in online and offline "
+                f"mode: {retry_exc}. Check your W&B API key, entity, and project."
+            ) from retry_exc
     if wandb.run is not None:
         _define_wandb_metrics(wandb, metric_steps or _DEFAULT_WANDB_METRIC_STEPS)
         logger.info("WandB: %s", wandb.run.url)
     return True
+
+
+def setup_mlflow(mf: MLflowConfig, config: dict[str, Any]) -> bool:
+    """Initialize MLflow if enabled. Returns True if active.
+
+    MLflow is enabled when a tracking URI or experiment name is set, either
+    on ``mf`` or via the ``MLFLOW_TRACKING_URI`` / ``MLFLOW_EXPERIMENT_NAME``
+    environment variables (so a shell profile or ``.env`` file configures it
+    once, no per-run flags). Without any tracking URI, runs log to the local
+    ``./mlruns`` directory. Values from the environment are read natively by
+    mlflow; only explicit ``mf`` fields are applied programmatically. Flat
+    scalar entries of ``config`` are logged as run params.
+
+    MLflow is a best-effort mirror: tracking-server failures at any point
+    (including ``set_experiment`` reads and ``start_run`` writes) warn and
+    disable MLflow instead of blocking training; the JSONL ledger stays
+    canonical.
+    """
+    enabled = (
+        mf.tracking_uri
+        or mf.experiment_name
+        or os.environ.get("MLFLOW_TRACKING_URI")
+        or os.environ.get("MLFLOW_EXPERIMENT_NAME")
+    )
+    if not enabled:
+        return False
+    try:
+        import mlflow
+    except ImportError:
+        logger.warning("mlflow not installed; metrics will not be logged to MLflow")
+        return False
+
+    try:
+        if mf.tracking_uri:
+            mlflow.set_tracking_uri(mf.tracking_uri)
+        if mf.experiment_name:
+            mlflow.set_experiment(mf.experiment_name)
+        mlflow.start_run(run_name=mf.run_name)
+    except Exception:
+        logger.warning(
+            "MLflow run setup failed; metrics will not be logged to MLflow",
+            exc_info=True,
+        )
+        return False
+
+    params = {
+        str(key): str(value)
+        for key, value in config.items()
+        if isinstance(value, (str, int, float, bool))
+    }
+    if params:
+        try:
+            mlflow.log_params(params)
+        except Exception:
+            logger.warning("Failed to log config params to MLflow", exc_info=True)
+    try:
+        run = mlflow.active_run()
+    except Exception:
+        run = None
+    if run is not None:
+        logger.info("MLflow run id: %s", run.info.run_id)
+    return True
+
+
+_KNOWN_BACKENDS = ("wandb", "mlflow")
+
+
+def setup_logging(
+    lc: LoggingConfig,
+    config: dict[str, Any],
+    *,
+    metric_steps: _MetricSteps | None = None,
+) -> list[str]:
+    """Initialize the selected logging backends; return the active names.
+
+    ``lc.loggers`` picks the backends; ``None`` auto-enables each backend
+    from its own settings or environment (see :class:`LoggingConfig`).
+    ``project``/``run_name`` are shared across backends: W&B project/run
+    name and MLflow experiment/run name. A backend explicitly selected but
+    missing its settings (e.g. no W&B entity) logs a warning and is skipped.
+    For MLflow, a ``MLFLOW_EXPERIMENT_NAME`` in the environment takes
+    precedence over the shared ``project`` (usually a recipe default).
+    """
+    selected = set(lc.loggers) if lc.loggers is not None else set(_KNOWN_BACKENDS)
+    unknown = selected - set(_KNOWN_BACKENDS)
+    if unknown:
+        raise ValueError(f"unknown logging backends: {sorted(unknown)}")
+    explicit = lc.loggers is not None
+    active: list[str] = []
+
+    if "wandb" in selected:
+        if setup_wandb(
+            WandBConfig(
+                entity=lc.wandb_entity,
+                project=lc.project,
+                run_name=lc.run_name,
+                mode=lc.wandb_mode,
+            ),
+            config,
+            metric_steps=metric_steps,
+        ):
+            active.append("wandb")
+        elif explicit:
+            logger.warning(
+                "logging backend 'wandb' selected but inactive; "
+                "set wandb_entity or wandb_mode='offline'"
+            )
+
+    if "mlflow" in selected:
+        mlflow_auto = bool(
+            lc.mlflow_tracking_uri
+            or os.environ.get("MLFLOW_TRACKING_URI")
+            or os.environ.get("MLFLOW_EXPERIMENT_NAME")
+        )
+        # A deliberate env experiment beats the shared (usually default) project.
+        mlflow_experiment = os.environ.get("MLFLOW_EXPERIMENT_NAME") or lc.project
+        # In auto mode the shared project alone must not enable MLflow:
+        # recipes set a default project, which would otherwise spawn a local
+        # ./mlruns run on every training job.
+        if (explicit or mlflow_auto) and setup_mlflow(
+            MLflowConfig(
+                tracking_uri=lc.mlflow_tracking_uri,
+                experiment_name=mlflow_experiment,
+                run_name=lc.run_name,
+            ),
+            config,
+        ):
+            active.append("mlflow")
+        elif explicit:
+            logger.warning(
+                "logging backend 'mlflow' selected but inactive; set "
+                "mlflow_tracking_uri / MLFLOW_TRACKING_URI, project, or "
+                "MLFLOW_EXPERIMENT_NAME"
+            )
+    return active
 
 
 def bind_metrics_reporter(reporter: Callable[[dict[str, Any]], None]) -> bool:
@@ -189,6 +366,35 @@ def wandb_log(metrics: dict[str, Any], step: int | None = None) -> None:
     if not _reporting_from_log_metrics.get():
         _submit_metric_report(_metrics_report_payload(metrics, step))
         _wait_for_metric_reports()
+
+
+def mlflow_log(metrics: dict[str, Any], step: int | None = None) -> None:
+    """Log numeric metrics to the active MLflow run, if any.
+
+    MLflow metrics must be finite numbers; non-numeric and non-finite values
+    in ``metrics`` are skipped. MLflow natively accepts the business ``step``
+    per call, so no ``define_metric``-style axis tables are needed and
+    repeated steps stay distinct data points. Log failures are warned and
+    swallowed: MLflow is a mirror, the JSONL ledger is the canonical record.
+    """
+    try:
+        import mlflow
+    except ImportError:
+        return
+    try:
+        if mlflow.active_run() is None:
+            return
+        numeric = {
+            key: float(value)
+            for key, value in metrics.items()
+            if isinstance(value, Real)
+            and not isinstance(value, bool)
+            and math.isfinite(float(value))
+        }
+        if numeric:
+            mlflow.log_metrics(numeric, step=step)
+    except Exception:
+        logger.warning("Failed to log metrics to MLflow", exc_info=True)
 
 
 def _normalize_metric_value(value: Any) -> Any:
@@ -241,7 +447,7 @@ def log_metrics(
     step: int,
     metrics_file: str | None = None,
 ) -> None:
-    """Normalize and send one plain metric dictionary to JSONL and W&B.
+    """Normalize and send one plain metric dictionary to JSONL, W&B, and MLflow.
 
     ``COOKBOOK_METRICS_FILE`` enables the append-only canonical JSONL ledger.
     An explicit ``metrics_file`` overrides the environment for callers that
@@ -249,7 +455,7 @@ def log_metrics(
     write failures propagate so callers never mistake an incomplete artifact
     for a complete metric stream.
 
-    Both sinks receive the same dictionary in the same order. The producer must
+    All sinks receive the same dictionary in the same order. The producer must
     pass the business ``step`` explicitly; the logger never infers it from
     metric names. Values are recursively converted to finite JSON-compatible
     data and the canonical ``step`` field is added to that plain dictionary.
@@ -284,6 +490,9 @@ def log_metrics(
         # Enqueue in the same order as the local record. The worker performs
         # the control-plane write after this lock is released.
         _submit_metric_report(record)
+        # MLflow mirrors the same record with the business step passed
+        # explicitly; it natively supports per-call steps.
+        mlflow_log(record, step=step)
     _wait_for_metric_reports()
 
 
@@ -404,6 +613,37 @@ def wandb_finish(*, metrics_file: str | None = None) -> None:
             wandb.finish()
     except ImportError:
         pass
+
+
+def mlflow_finish(*, metrics_file: str | None = None) -> None:
+    """Attach the metrics ledger and end the active MLflow run, if any."""
+    try:
+        import mlflow
+    except ImportError:
+        return
+    try:
+        if mlflow.active_run() is None:
+            return
+        if metrics_file and os.path.isfile(metrics_file):
+            try:
+                mlflow.log_artifact(metrics_file, artifact_path="metrics")
+            except Exception:
+                logger.warning(
+                    "Failed to attach canonical metrics to MLflow",
+                    exc_info=True,
+                )
+        mlflow.end_run()
+    except Exception:
+        logger.warning("Failed to finish the MLflow run", exc_info=True)
+
+
+def finish_logging(*, metrics_file: str | None = None) -> None:
+    """Attach the metrics ledger and end every active backend run.
+
+    Each backend finisher is a no-op when that backend was never set up.
+    """
+    wandb_finish(metrics_file=metrics_file)
+    mlflow_finish(metrics_file=metrics_file)
 
 
 def log_metrics_json(step: int, **kwargs: float) -> None:

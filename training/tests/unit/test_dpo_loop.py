@@ -134,7 +134,7 @@ def _build_service_kwargs(monkeypatch, cfg: module.Config) -> dict:
     calls = []
 
     monkeypatch.setenv("FIREWORKS_API_KEY", "test-key")
-    monkeypatch.setattr(module, "setup_wandb", lambda *args, **kwargs: None)
+    monkeypatch.setattr(module, "setup_logging", lambda *args, **kwargs: None)
     monkeypatch.setattr(module, "validate_config", lambda *args, **kwargs: None)
     monkeypatch.setattr(module, "validate_warm_start_config", lambda *args, **kwargs: None)
 
@@ -1415,7 +1415,7 @@ class TestGroupByLength:
 
 
 def test_main_requires_tokenizer_model(monkeypatch):
-    monkeypatch.setattr(module, "setup_wandb", lambda *args, **kwargs: None)
+    monkeypatch.setattr(module, "setup_logging", lambda *args, **kwargs: None)
     cfg = module.Config(
         log_path="/tmp/dpo_test_logs",
         dataset="/tmp/pairs.jsonl",
@@ -1679,9 +1679,9 @@ def test_serverless_main_freezes_reference_and_finalizes_policy(monkeypatch, tmp
 
     monkeypatch.setenv("FIREWORKS_API_KEY", "test-key")
     for name in [
-        "setup_wandb",
+        "setup_logging",
         "wandb_log",
-        "wandb_finish",
+        "finish_logging",
         "validate_config",
         "validate_warm_start_config",
         "_init_pair_worker",
@@ -2176,7 +2176,7 @@ def test_epoch_end_without_new_steps_skips_eval(tmp_path, monkeypatch):
 
 def test_main_caches_eval_reference_logprobs_before_training(monkeypatch, tmp_path):
     monkeypatch.setenv("FIREWORKS_API_KEY", "test-key")
-    for name in ["setup_wandb", "wandb_log", "wandb_finish", "validate_config", "validate_warm_start_config"]:
+    for name in ["setup_logging", "wandb_log", "finish_logging", "validate_config", "validate_warm_start_config"]:
         monkeypatch.setattr(module, name, Mock())
     monkeypatch.setattr(module, "_init_pair_worker", Mock())
     monkeypatch.setattr(module, "resolve_renderer_snapshot", lambda **kwargs: "qwen3")
