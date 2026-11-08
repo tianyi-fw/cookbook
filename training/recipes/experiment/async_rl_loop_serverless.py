@@ -40,6 +40,7 @@ from fireworks.training.sdk.training_spec import (
 from training.utils import (
     DEFAULT_ADAM,
     LoggingConfig,
+    WandBConfig,
     load_jsonl_dataset,
     load_tokenizer,
     log_metrics,
@@ -47,6 +48,7 @@ from training.utils import (
     read_api_extra_headers_env,
     resolve_router_replay_enabled,
     setup_logging,
+    translate_legacy_wandb,
 )
 from training.utils.dataloader import CursorDataLoader
 from training.utils.logging import ASYNC_RL_WANDB_METRIC_STEPS
@@ -145,6 +147,11 @@ class Config:
     logging: LoggingConfig = field(
         default_factory=lambda: LoggingConfig(project="serverless-rl-async")
     )
+    wandb: WandBConfig | None = None
+    """Deprecated alias for ``logging``; translated on construction."""
+
+    def __post_init__(self) -> None:
+        translate_legacy_wandb(self)
 
 
 class ServerlessSampler:

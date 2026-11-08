@@ -291,6 +291,28 @@ class MLflowConfig:
     run_name: str | None = None
 
 
+def translate_legacy_wandb(cfg: Any) -> None:
+    """Fold a legacy ``wandb=WandBConfig(...)`` constructor argument into ``logging``.
+
+    Recipe ``Config`` classes call this from ``__post_init__`` so existing
+    ``wandb=`` callers keep working. Legacy values override the shared slots
+    when set; ``cfg.wandb`` is cleared after translation.
+    """
+    wb = getattr(cfg, "wandb", None)
+    if wb is None:
+        return
+    lc = cfg.logging
+    if wb.entity is not None:
+        lc.wandb_entity = wb.entity
+    if wb.project is not None:
+        lc.project = wb.project
+    if wb.run_name is not None:
+        lc.run_name = wb.run_name
+    if wb.mode != "online":
+        lc.wandb_mode = wb.mode
+    cfg.wandb = None
+
+
 @dataclass
 class LoggingConfig:
     """Unified metrics-logging settings shared across backends.

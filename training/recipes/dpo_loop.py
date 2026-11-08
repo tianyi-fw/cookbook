@@ -77,6 +77,7 @@ from training.utils import (
     RunStatus,
     TrainerConfig,
     LoggingConfig,
+    WandBConfig,
     build_service_client,
     finish_logging,
     log_metrics_json,
@@ -89,6 +90,7 @@ from training.utils import (
     render_preference_pair,
     resolve_renderer_snapshot,
     setup_logging,
+    translate_legacy_wandb,
     validate_config,
     wandb_log,
 )
@@ -239,6 +241,11 @@ class Config:
     seed: int = 0
     """Seed for eval carve-out membership, so a resumed run holds out the same rows."""
     logging: LoggingConfig = field(default_factory=lambda: LoggingConfig(project="dpo-tinker"))
+    wandb: WandBConfig | None = None
+    """Deprecated alias for ``logging``; translated on construction."""
+
+    def __post_init__(self) -> None:
+        translate_legacy_wandb(self)
     prefer_current_run_checkpoint: bool = False
     """Prefer this run's checkpoints over a previous-attempt reference on resume.
     Opt-in for managed continuation; explicit initialization otherwise wins."""

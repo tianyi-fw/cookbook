@@ -68,6 +68,7 @@ from training.utils import (
     RunStatus,
     TrainerConfig,
     LoggingConfig,
+    WandBConfig,
     build_service_client,
     fileio,
     finish_logging,
@@ -81,6 +82,7 @@ from training.utils import (
     rendered_chunk_spans,
     resolve_renderer_snapshot,
     setup_logging,
+    translate_legacy_wandb,
     validate_config,
     wandb_log,
 )
@@ -919,6 +921,11 @@ class Config:
 
     trainer: TrainerConfig = field(default_factory=TrainerConfig)
     logging: LoggingConfig = field(default_factory=lambda: LoggingConfig(project="sft-tinker"))
+    wandb: WandBConfig | None = None
+    """Deprecated alias for ``logging``; translated on construction."""
+
+    def __post_init__(self) -> None:
+        translate_legacy_wandb(self)
     runner: RunnerConfig = field(default_factory=RunnerConfig)
     """Optional orchestration outputs written during training.
 

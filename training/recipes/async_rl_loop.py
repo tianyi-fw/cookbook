@@ -52,6 +52,7 @@ from training.utils import (
     DEFAULT_ADAM,
     DeployConfig,
     LoggingConfig,
+    WandBConfig,
     ReconnectableClient,
     TrainerConfig,
     build_service_client,
@@ -64,6 +65,7 @@ from training.utils import (
     read_api_extra_headers_env,
     resolve_router_replay_enabled,
     setup_logging,
+    translate_legacy_wandb,
     validate_config,
 )
 from training.utils.checkpoints import TrainingCheckpoints, validate_warm_start_config
@@ -171,6 +173,11 @@ class Config:
     dcp_save_interval: int = 0
     weight_sync_timeout: int = 600
     logging: LoggingConfig = field(default_factory=lambda: LoggingConfig(project="rl-async"))
+    wandb: WandBConfig | None = None
+    """Deprecated alias for ``logging``; translated on construction."""
+
+    def __post_init__(self) -> None:
+        translate_legacy_wandb(self)
     cleanup_on_exit: bool = True
     """Clean up SDK-created trainer/deployment resources on close."""
 

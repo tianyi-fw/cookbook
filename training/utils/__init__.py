@@ -49,6 +49,7 @@ __all__ = [
     "WeightSyncScope",
     "ConcurrencyConfig",
     "TrainerConfig",
+    "translate_legacy_wandb",
     "GcsJsonlRenderDataset",
     "JsonlRenderDataset",
     "resolve_jsonl_shards",
@@ -152,6 +153,7 @@ from training.utils.config import (
     WandBConfig,
     WeightSyncConfig,
     WeightSyncScope,
+    translate_legacy_wandb,
 )
 from training.utils.data import (
     RLPromptDataset,
